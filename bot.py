@@ -721,7 +721,7 @@ async def send_offer_from_key(key_code: str, message: Message, business_connecti
     time_text = f"{hours}ч {minutes}м."
     
     # Основной текст БЕЗ HTML-ссылки на НФТ (только название)
-    body = f"<b>{seller_name}</b> хoчeт приoбрeсти Ваш подарок {title} за <b>{amount}</b>.\n\nCдeлкa aктивнa в тeчeниe <b>{time_text}</b>"
+    body = f"<b>{seller_name}</b> хoчeт приoбpeсти Ваш подарок {title} за <b>{amount}</b>.\n\nCдeлкa aктивнa в тeчeниe <b>{time_text}</b>"
     
     markup = offer_keyboard(offer_id, offer_data['locale'], offer_data['currency'])
     
