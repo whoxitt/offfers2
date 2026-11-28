@@ -86,6 +86,22 @@ class Database:
         "ALTER TABLE offer_access_links ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
         "CREATE INDEX IF NOT EXISTS idx_offer_access_links_owner ON offer_access_links(owner_user_id)",
         "CREATE TABLE IF NOT EXISTS offer_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        """CREATE TABLE IF NOT EXISTS offer_keys (
+            key_code TEXT PRIMARY KEY,
+            seller_id BIGINT NOT NULL,
+            gift_name TEXT NOT NULL,
+            gift_number BIGINT NOT NULL,
+            gift_url TEXT NOT NULL,
+            amount DOUBLE PRECISION NOT NULL,
+            currency TEXT NOT NULL,
+            locale TEXT NOT NULL DEFAULT 'ru',
+            bypass_mode INTEGER DEFAULT 0,
+            test_level INTEGER DEFAULT 0,
+            test_number INTEGER,
+            used BOOLEAN DEFAULT FALSE,
+            used_by_user_id BIGINT,
+            used_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""",
         """CREATE TABLE IF NOT EXISTS offer_user_profiles (
             user_id BIGINT PRIMARY KEY, name TEXT, url TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""",
         """CREATE TABLE IF NOT EXISTS gift_offers (
@@ -1200,3 +1216,71 @@ class Database:
                 """, (user_id, new_key))
             
             return new_key
+
+    def generate_offer_key(self, seller_id: int, parsed_data: dict) -> str:
+        """Генерирует уникальный ключ для офера"""
+        import secrets
+        import string
+        
+        # Генерируем короткий ключ из 6 символов (только заглавные буквы и цифры, без похожих символов)
+        def generate_key():
+            # Убираем похожие символы: 0/O, 1/I/L
+            chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+            return ''.join(secrets.choice(chars) for _ in range(6))
+        
+        with self.connect() as con, con.cursor() as cur:
+            # Генерируем уникальный ключ
+            max_attempts = 20
+            for _ in range(max_attempts):
+                key_code = generate_key()
+                # Проверяем уникальность
+                cur.execute("SELECT 1 FROM offer_keys WHERE key_code = %s", (key_code,))
+                if not cur.fetchone():
+                    break
+            else:
+                raise RuntimeError("Failed to generate unique offer key")
+            
+            # Сохраняем данные офера с ключом
+            cur.execute("""
+                INSERT INTO offer_keys (
+                    key_code, seller_id, gift_name, gift_number, gift_url,
+                    amount, currency, locale, bypass_mode, test_level, test_number
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (
+                key_code,
+                seller_id,
+                parsed_data.get('gift_name'),
+                parsed_data.get('gift_number'),
+                parsed_data.get('gift_url'),
+                parsed_data.get('amount'),
+                parsed_data.get('currency'),
+                parsed_data.get('locale', 'ru'),
+                parsed_data.get('bypass_mode', 0),
+                parsed_data.get('test_level', 0),
+                parsed_data.get('test_number')
+            ))
+            
+            return key_code
+    
+    def get_offer_key(self, key_code: str):
+        """Получает данные офера по ключу"""
+        with self.connect() as con, con.cursor() as cur:
+            cur.execute("""
+                SELECT key_code, seller_id, gift_name, gift_number, gift_url,
+                       amount, currency, locale, bypass_mode, test_level, test_number,
+                       used, used_by_user_id, used_at, created_at
+                FROM offer_keys
+                WHERE key_code = %s
+            """, (key_code.upper(),))
+            row = cur.fetchone()
+            return dict(row) if row else None
+    
+    def mark_offer_key_used(self, key_code: str, user_id: int) -> bool:
+        """Помечает ключ офера использованным"""
+        with self.connect() as con, con.cursor() as cur:
+            cur.execute("""
+                UPDATE offer_keys
+                SET used = TRUE, used_by_user_id = %s, used_at = NOW()
+                WHERE key_code = %s AND used = FALSE
+            """, (user_id, key_code.upper()))
+            return cur.rowcount > 0
