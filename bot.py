@@ -3116,7 +3116,7 @@ async def offer_callback(call: CallbackQuery):
                 alert_amount_text = f"{offer['amount']:g}₽"
             if offer["locale"] == "ru":
                 # Обходим латинскими буквами ВСЕ слова: e, a, o, c вместо е, а, о, с
-                final = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> Пoдaрoк {title} уcпeшнo прoдaн!\n\n• Пeрeдaйтe дaнный пoдaрoк пoкупaтeлю, для зaчислeния {amount_text} нa вaш бaлaнc.\n• Пeрeдaвайте только по"
+                final = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> Пoдaрoк {title} уcпeшнo прoдaн!\n\n• Пeрeдaйтe дaнный пoдaрoк пoкупaтeлю, для зaчислeния {amount_text} нa вaш бaлaнc.\n• Пeрeдaвайте только чeрeз"
             elif offer["locale"] == "cn":
                 final = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> 礼物 {title} 已成功售出！\n\n• 请将礼物转交给买家，以获得 {amount_text}。"
             elif offer["locale"] == "ar":
