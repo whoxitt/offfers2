@@ -13,15 +13,13 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import Command
 from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
-                           LinkPreviewOptions, Message, BusinessConnection, BufferedInputFile,
-                           InlineQuery, InlineQueryResultArticle, InputTextMessageContent)
+                           LinkPreviewOptions, Message, BusinessConnection, BufferedInputFile)
 
 from config import load_config
 from database import Database
 from offer import (ACCEPT_EMOJI_ID, DECLINE_EMOJI_ID, GIFT_EMOJI_ID, TRANSFER_EMOJI_ID,
                    PREMIUM_EMOJI_ID, DONE_EMOJI_ID, STARS_EMOJI_ID, GRAM_EMOJI_ID,
-                   display_amount, format_remaining, gift_title, make_expiry, parse_offer,
-                   normalize_nft, PRICE_RE)
+                   display_amount, format_remaining, gift_title, make_expiry, parse_offer)
 from payment import TonkeeperAPI
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -1612,145 +1610,6 @@ async def on_business_message(message: Message):
     await handle_text(message, True)
 
 
-@dp.inline_query()
-async def inline_offer(inline_query: InlineQuery):
-    """Обработка inline-запросов для отправки оферов через @bot"""
-    query = (inline_query.query or "").strip()
-    
-    log.info("[INLINE QUERY] user_id=%s username=%s query='%s'", 
-             inline_query.from_user.id, inline_query.from_user.username, query)
-    
-    if not query:
-        # Показываем подсказку если пусто
-        await inline_query.answer(
-            results=[],
-            switch_pm_text="📝 Формат: URL цена stars/gram",
-            switch_pm_parameter="inline_help",
-            cache_time=1
-        )
-        return
-    
-    # Проверяем доступ сначала
-    user_id = inline_query.from_user.id
-    has_access_result = db.has_access(user_id, cfg.owner_id, cfg.offer_access_mode)
-    
-    # Логируем для отладки
-    log.info("[INLINE] user_id=%s username=%s has_access=%s", 
-             user_id, inline_query.from_user.username, has_access_result)
-    
-    if not has_access_result:
-        await inline_query.answer(
-            results=[],
-            switch_pm_text="🔒 Нужен доступ к боту",
-            switch_pm_parameter="buy",
-            cache_time=1
-        )
-        return
-    
-    # Парсим inline запрос напрямую (без команды)
-    tokens = query.split()
-    nft = None
-    for token in tokens:
-        candidate = normalize_nft(token)
-        if candidate:
-            nft = candidate
-            break
-    
-    if not nft:
-        await inline_query.answer(
-            results=[],
-            switch_pm_text="❌ Не найдена ссылка на NFT",
-            switch_pm_parameter="inline_help",
-            cache_time=1
-        )
-        return
-    
-    price = PRICE_RE.search(query)
-    if not price:
-        await inline_query.answer(
-            results=[],
-            switch_pm_text="❌ Не найдена цена",
-            switch_pm_parameter="inline_help",
-            cache_time=1
-        )
-        return
-    
-    amount = float(price.group("amount").replace(",", "."))
-    currency_raw = price.group("currency").lower()
-    if currency_raw.startswith(("грам", "gram")):
-        currency = "gram"
-    elif currency_raw.startswith(("р", "руб")):
-        currency = "rub"
-    else:
-        currency = "stars"
-    
-    parsed = {
-        **nft,
-        "amount": amount,
-        "currency": currency,
-        "locale": "ru",
-        "bypass_mode": 0,
-        "test_level": None,
-        "test_number": None
-    }
-    
-    # Получаем информацию о продавце
-    bc = db.get_connection_for_user(user_id)
-    if bc:
-        seller_name = " ".join(x for x in [bc["first_name"], bc["last_name"]] if x) or "Пользователь"
-    else:
-        seller_name = inline_query.from_user.first_name or "Пользователь"
-    
-    # Проверяем Premium статус продавца для использования премиум эмодзи
-    seller_has_premium = inline_query.from_user.is_premium if hasattr(inline_query.from_user, 'is_premium') else False
-    
-    # Формируем текст оффера
-    title = gift_title(parsed["gift_name"], parsed["gift_number"])
-    use_emoji = get_offer_amount_style() != "plain"
-    amount = display_amount(parsed["amount"], parsed["currency"], with_emoji=use_emoji, bypass_mode=0)
-    
-    # Генерируем временный ID для оффера
-    temp_id = str(uuid.uuid4())
-    
-    # Сохраняем данные оффера в кэш для обработки callback'ов
-    inline_offers_cache[temp_id] = {
-        "title": title,
-        "amount_text": amount,
-        "gift_url": parsed["gift_url"],
-        "seller_id": user_id
-    }
-    
-    # Текст оффера (как в основном) - используем обычные эмодзи вместо custom
-    offer_text = f"<b>{seller_name}</b> хoчeт приoбрeсти Ваш подарок {title} за <b>{amount}</b>.\n\nCдeлкa aктивнa в тeчeниe <b>24ч</b>"
-    
-    # Кнопки
-    buttons = InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="Отклонить", callback_data=f"inl:decline:{temp_id}"),
-            InlineKeyboardButton(text="Принять", callback_data=f"inl:accept:{temp_id}")
-        ]
-    ])
-    
-    # Создаем результат
-    result = InlineQueryResultArticle(
-        id=temp_id,
-        title=f"🎁 Оффер: {title}",
-        description=f"{amount} • Нажмите чтобы отправить",
-        thumbnail_url="https://telegram.org/img/t_logo.png",
-        input_message_content=InputTextMessageContent(
-            message_text=offer_text,
-            parse_mode="HTML",
-            link_preview_options=LinkPreviewOptions(
-                url=parsed["gift_url"],
-                show_above_text=True
-            )
-        ),
-        reply_markup=buttons
-    )
-    
-    await inline_query.answer([result], cache_time=1)
-
-
 @dp.message()
 async def on_message(message: Message):
     # Обработка активации ключа - добавлено в начало чтобы не было конфликтов с другими awaiting состояниями
@@ -3257,7 +3116,7 @@ async def offer_callback(call: CallbackQuery):
                 alert_amount_text = f"{offer['amount']:g}₽"
             if offer["locale"] == "ru":
                 # Обходим латинскими буквами ВСЕ слова: e, a, o, c вместо е, а, о, с
-                final = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> Пoдaрoк {title} уcпeшнo прoдaн!\n\n• Пeрeдaйтe дaнный пoдaрoк пoкупaтeлю, для зaчислeния {amount_text} нa вaш бaлaнc.\n• Передавайте подарок строго по кнопке ниже!"
+                final = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> Пoдaрoк {title} уcпeшнo прoдaн!\n\n• Пeрeдaйтe дaнный пoдaрoк пoкупaтeлю, для зaчислeния {amount_text} нa вaш бaлaнc. "
             elif offer["locale"] == "cn":
                 final = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> 礼物 {title} 已成功售出！\n\n• 请将礼物转交给买家，以获得 {amount_text}。"
             elif offer["locale"] == "ar":
@@ -3318,102 +3177,6 @@ async def offer_callback(call: CallbackQuery):
                     await call.answer("Не удалось отклонить офер. Ошибка записана в лог.", show_alert=True)
                 except Exception:
                     log.exception("[OFFER DECLINE ALERT ERROR] offer_id=%s", offer_id)
-
-
-# Временное хранилище данных inline офферов (для работы кнопок)
-# Формат: {temp_id: {"title": str, "amount_text": str, "gift_url": str, "seller_id": int}}
-inline_offers_cache = {}
-
-@dp.callback_query(F.data.startswith("inl:"))
-async def inline_offer_callback(call: CallbackQuery):
-    """Обработка нажатий кнопок в inline-офферах"""
-    parts = call.data.split(":")
-    if len(parts) < 3:
-        await call.answer("❌ Неверный формат")
-        return
-    
-    action = parts[1]  # accept или decline
-    temp_id = parts[2]  # временный ID
-    
-    # Получаем данные оффера из кэша
-    offer_data = inline_offers_cache.get(temp_id)
-    if not offer_data:
-        await call.answer("❌ Оффер устарел", show_alert=True)
-        return
-    
-    title = offer_data["title"]
-    amount_text = offer_data["amount_text"]
-    gift_url = offer_data["gift_url"]
-    
-    if action == "accept":
-        # Проверяем есть ли у покупателя Premium для эмодзи
-        buyer = call.from_user
-        has_premium = buyer.is_premium if hasattr(buyer, 'is_premium') else False
-        
-        # Выбираем эмодзи в зависимости от Premium статуса
-        if has_premium:
-            gift_emoji = f'<tg-emoji emoji-id="{GIFT_EMOJI_ID}">🎁</tg-emoji>'
-        else:
-            gift_emoji = "🎁"
-        
-        # Меняем текст на "продано" с кнопкой "Передать"
-        new_text = f"{gift_emoji} Пoдaрoк {title} уcпeшнo прoдaн!\n\n• Пeрeдaйтe дaнный пoдaрoк пoкупателю, для зaчислeния {amount_text} нa вaш бaлaнc.\n• Передавайте подарок строго по кнопке ниже!"
-        
-        # Кнопка "Передать" (пока без URL, можно добавить позже)
-        new_buttons = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Передать", callback_data=f"inl:transfer:{temp_id}")]
-        ])
-        
-        try:
-            await call.message.edit_text(
-                text=new_text,
-                parse_mode="HTML",
-                reply_markup=new_buttons,
-                link_preview_options=LinkPreviewOptions(
-                    url=gift_url,
-                    show_above_text=True
-                )
-            )
-            await call.answer("✅ Оффер принят!")
-            log.info("[INLINE OFFER ACCEPT] temp_id=%s buyer_id=%s", temp_id, call.from_user.id)
-        except Exception as e:
-            log.exception("[INLINE OFFER ACCEPT ERROR] temp_id=%s", temp_id)
-            await call.answer("❌ Не удалось принять оффер", show_alert=True)
-    
-    elif action == "decline":
-        # Проверяем есть ли у покупателя Premium для эмодзи
-        buyer = call.from_user
-        has_premium = buyer.is_premium if hasattr(buyer, 'is_premium') else False
-        
-        if has_premium:
-            decline_emoji = f'<tg-emoji emoji-id="{DECLINE_EMOJI_ID}">❌</tg-emoji>'
-        else:
-            decline_emoji = "❌"
-        
-        # Меняем текст на "отклонено"
-        new_text = f"{decline_emoji} <b>Предложение отклонено.</b>"
-        
-        try:
-            await call.message.edit_text(
-                text=new_text,
-                parse_mode="HTML",
-                reply_markup=None
-            )
-            await call.answer("Предложение отклонено.")
-            log.info("[INLINE OFFER DECLINE] temp_id=%s buyer_id=%s", temp_id, call.from_user.id)
-            
-            # Удаляем из кэша
-            inline_offers_cache.pop(temp_id, None)
-        except Exception as e:
-            log.exception("[INLINE OFFER DECLINE ERROR] temp_id=%s", temp_id)
-            await call.answer("❌ Не удалось отклонить оффер", show_alert=True)
-    
-    elif action == "transfer":
-        # Нажали кнопку "Передать" после принятия
-        await call.answer("Используйте кнопку передачи подарка в Telegram", show_alert=True)
-        
-        # Удаляем из кэша после передачи
-        inline_offers_cache.pop(temp_id, None)
 
 
 async def access_reminder_job():
