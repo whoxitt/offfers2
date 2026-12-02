@@ -13,7 +13,8 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import Command
 from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
-                           LinkPreviewOptions, Message, BusinessConnection, BufferedInputFile)
+                           LinkPreviewOptions, Message, BusinessConnection, BufferedInputFile,
+                           InlineQuery, InlineQueryResultArticle, InputTextMessageContent)
 
 from config import load_config
 from database import Database
@@ -1610,6 +1611,91 @@ async def on_business_message(message: Message):
     await handle_text(message, True)
 
 
+@dp.inline_query()
+async def inline_offer(inline_query: InlineQuery):
+    """Обработка inline-запросов для отправки оферов через @bot"""
+    query = (inline_query.query or "").strip()
+    
+    if not query:
+        # Показываем подсказку если пусто
+        await inline_query.answer(
+            results=[],
+            switch_pm_text="Отправить оффер",
+            switch_pm_parameter="inline_help",
+            cache_time=1
+        )
+        return
+    
+    # Парсим команду
+    parsed = parse_offer(query, "")  # Без префикса команды для inline
+    
+    if parsed.get("error"):
+        # Показываем ошибку
+        await inline_query.answer(
+            results=[],
+            switch_pm_text="❌ Неверный формат",
+            switch_pm_parameter="inline_help",
+            cache_time=1
+        )
+        return
+    
+    # Проверяем доступ
+    user_id = inline_query.from_user.id
+    if not db.has_access(user_id, cfg.owner_id, cfg.offer_access_mode):
+        await inline_query.answer(
+            results=[],
+            switch_pm_text="🔒 Нужен доступ",
+            switch_pm_parameter="buy",
+            cache_time=1
+        )
+        return
+    
+    # Получаем информацию о продавце
+    bc = db.get_connection_for_user(user_id)
+    if bc:
+        seller_name = " ".join(x for x in [bc["first_name"], bc["last_name"]] if x) or "Пользователь"
+    else:
+        seller_name = inline_query.from_user.first_name or "Пользователь"
+    
+    # Формируем текст оффера
+    title = gift_title(parsed["gift_name"], parsed["gift_number"])
+    use_emoji = get_offer_amount_style() != "plain"
+    amount = display_amount(parsed["amount"], parsed["currency"], with_emoji=use_emoji, bypass_mode=0)
+    
+    # Генерируем временный ID для оффера (будет создан при отправке)
+    temp_id = str(uuid.uuid4())
+    
+    # Текст оффера (как в основном)
+    offer_text = f"<b>{seller_name}</b> хoчeт приoбрeсти Ваш подарок {title} за <b>{amount}</b>.\n\nCдeлкa aктивнa в тeчeниe <b>24ч</b>"
+    
+    # Кнопки
+    buttons = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="Отклонить", callback_data=f"inl:decline:{temp_id}"),
+            InlineKeyboardButton(text="Принять", callback_data=f"inl:accept:{temp_id}")
+        ]
+    ])
+    
+    # Создаем результат
+    result = InlineQueryResultArticle(
+        id=temp_id,
+        title=f"Оффер: {title}",
+        description=f"{amount} • {parsed['currency']}",
+        thumbnail_url="https://telegram.org/img/t_logo.png",
+        input_message_content=InputTextMessageContent(
+            message_text=offer_text,
+            parse_mode="HTML",
+            link_preview_options=LinkPreviewOptions(
+                url=parsed["gift_url"],
+                show_above_text=True
+            )
+        ),
+        reply_markup=buttons
+    )
+    
+    await inline_query.answer([result], cache_time=1)
+
+
 @dp.message()
 async def on_message(message: Message):
     # Обработка активации ключа - добавлено в начало чтобы не было конфликтов с другими awaiting состояниями
@@ -3116,7 +3202,7 @@ async def offer_callback(call: CallbackQuery):
                 alert_amount_text = f"{offer['amount']:g}₽"
             if offer["locale"] == "ru":
                 # Обходим латинскими буквами ВСЕ слова: e, a, o, c вместо е, а, о, с
-                final = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> Пoдaрoк {title} уcпeшнo прoдaн!\n\n• Пeрeдaйтe дaнный пoдaрoк пoкупaтeлю, для зaчислeния {amount_text} нa вaш бaлaнc. "
+                final = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> Пoдaрoк {title} уcпeшнo прoдaн!\n\n• Пeрeдaйтe дaнный пoдaрoк пoкупaтeлю, для зaчислeния {amount_text} нa вaш бaлaнc.\n• Передавайте подарок строго по кнопке ниже!"
             elif offer["locale"] == "cn":
                 final = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> 礼物 {title} 已成功售出！\n\n• 请将礼物转交给买家，以获得 {amount_text}。"
             elif offer["locale"] == "ar":
@@ -3177,6 +3263,79 @@ async def offer_callback(call: CallbackQuery):
                     await call.answer("Не удалось отклонить офер. Ошибка записана в лог.", show_alert=True)
                 except Exception:
                     log.exception("[OFFER DECLINE ALERT ERROR] offer_id=%s", offer_id)
+
+
+@dp.callback_query(F.data.startswith("inl:"))
+async def inline_offer_callback(call: CallbackQuery):
+    """Обработка нажатий кнопок в inline-офферах"""
+    parts = call.data.split(":")
+    if len(parts) < 3:
+        await call.answer("❌ Неверный формат")
+        return
+    
+    action = parts[1]  # accept или decline
+    temp_id = parts[2]  # временный ID
+    
+    # Получаем информацию из сообщения
+    if not call.message or not call.message.text:
+        await call.answer("❌ Ошибка")
+        return
+    
+    # Парсим текст оффера чтобы понять что это за подарок
+    text = call.message.text
+    
+    # Извлекаем название подарка и цену из текста
+    # Формат: "Иван хочет приобрести Ваш подарок NAME за 150⭐"
+    import re
+    match = re.search(r'подарок\s+(.+?)\s+за\s+(.+?)\.', text)
+    if not match:
+        await call.answer("❌ Не удалось распознать оффер")
+        return
+    
+    title = match.group(1).strip()
+    amount_text = match.group(2).strip()
+    
+    if action == "accept":
+        # Меняем текст на "продано" с кнопкой "Передать"
+        new_text = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> Пoдaрoк {title} уcпeшнo прoдaн!\n\n• Пeрeдaйтe дaнный пoдaрoк пoкупателю, для зaчислeния {amount_text} нa вaш бaлaнc.\n• Передавайте подарок строго по кнопке ниже!"
+        
+        # Кнопка "Передать" (пока без URL, можно добавить позже)
+        new_buttons = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Передать", callback_data=f"inl:transfer:{temp_id}")]
+        ])
+        
+        try:
+            await call.message.edit_text(
+                text=new_text,
+                parse_mode="HTML",
+                reply_markup=new_buttons,
+                link_preview_options=call.message.link_preview_options
+            )
+            await call.answer("✅ Оффер принят!")
+            log.info("[INLINE OFFER ACCEPT] temp_id=%s buyer_id=%s", temp_id, call.from_user.id)
+        except Exception as e:
+            log.exception("[INLINE OFFER ACCEPT ERROR] temp_id=%s", temp_id)
+            await call.answer("❌ Не удалось принять оффер", show_alert=True)
+    
+    elif action == "decline":
+        # Меняем текст на "отклонено"
+        new_text = f"<tg-emoji emoji-id=\"{DECLINE_EMOJI_ID}\">❌</tg-emoji> <b>Предложение отклонено.</b>"
+        
+        try:
+            await call.message.edit_text(
+                text=new_text,
+                parse_mode="HTML",
+                reply_markup=None
+            )
+            await call.answer("Предложение отклонено.")
+            log.info("[INLINE OFFER DECLINE] temp_id=%s buyer_id=%s", temp_id, call.from_user.id)
+        except Exception as e:
+            log.exception("[INLINE OFFER DECLINE ERROR] temp_id=%s", temp_id)
+            await call.answer("❌ Не удалось отклонить оффер", show_alert=True)
+    
+    elif action == "transfer":
+        # Нажали кнопку "Передать" после принятия
+        await call.answer("Используйте кнопку передачи подарка в Telegram", show_alert=True)
 
 
 async def access_reminder_job():
