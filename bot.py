@@ -1620,32 +1620,38 @@ async def inline_offer(inline_query: InlineQuery):
         # Показываем подсказку если пусто
         await inline_query.answer(
             results=[],
-            switch_pm_text="Отправить оффер",
+            switch_pm_text="📝 Формат: URL цена stars/gram",
             switch_pm_parameter="inline_help",
             cache_time=1
         )
         return
     
-    # Парсим команду
-    parsed = parse_offer(query, "")  # Без префикса команды для inline
-    
-    if parsed.get("error"):
-        # Показываем ошибку
-        await inline_query.answer(
-            results=[],
-            switch_pm_text="❌ Неверный формат",
-            switch_pm_parameter="inline_help",
-            cache_time=1
-        )
-        return
-    
-    # Проверяем доступ
+    # Проверяем доступ сначала
     user_id = inline_query.from_user.id
     if not db.has_access(user_id, cfg.owner_id, cfg.offer_access_mode):
         await inline_query.answer(
             results=[],
-            switch_pm_text="🔒 Нужен доступ",
+            switch_pm_text="🔒 Нужен доступ к боту",
             switch_pm_parameter="buy",
+            cache_time=1
+        )
+        return
+    
+    # Парсим команду (добавляем фейковую команду чтобы parse_offer понял)
+    parsed = parse_offer(f"ху {query}", get_offer_command())
+    
+    if parsed.get("error"):
+        # Показываем ошибку
+        error_msg = {
+            "nft": "❌ Не найдена ссылка на NFT",
+            "price": "❌ Не найдена цена",
+            "test_format": "❌ Неверный формат"
+        }.get(parsed["error"], "❌ Неверный формат")
+        
+        await inline_query.answer(
+            results=[],
+            switch_pm_text=error_msg,
+            switch_pm_parameter="inline_help",
             cache_time=1
         )
         return
@@ -1662,10 +1668,10 @@ async def inline_offer(inline_query: InlineQuery):
     use_emoji = get_offer_amount_style() != "plain"
     amount = display_amount(parsed["amount"], parsed["currency"], with_emoji=use_emoji, bypass_mode=0)
     
-    # Генерируем временный ID для оффера (будет создан при отправке)
+    # Генерируем временный ID для оффера
     temp_id = str(uuid.uuid4())
     
-    # Текст оффера (как в основном)
+    # Текст оффера (как в основном) - используем обычные эмодзи вместо custom
     offer_text = f"<b>{seller_name}</b> хoчeт приoбрeсти Ваш подарок {title} за <b>{amount}</b>.\n\nCдeлкa aктивнa в тeчeниe <b>24ч</b>"
     
     # Кнопки
@@ -1679,8 +1685,8 @@ async def inline_offer(inline_query: InlineQuery):
     # Создаем результат
     result = InlineQueryResultArticle(
         id=temp_id,
-        title=f"Оффер: {title}",
-        description=f"{amount} • {parsed['currency']}",
+        title=f"🎁 Оффер: {title}",
+        description=f"{amount} • Нажмите чтобы отправить",
         thumbnail_url="https://telegram.org/img/t_logo.png",
         input_message_content=InputTextMessageContent(
             message_text=offer_text,
