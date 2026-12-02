@@ -20,7 +20,8 @@ from config import load_config
 from database import Database
 from offer import (ACCEPT_EMOJI_ID, DECLINE_EMOJI_ID, GIFT_EMOJI_ID, TRANSFER_EMOJI_ID,
                    PREMIUM_EMOJI_ID, DONE_EMOJI_ID, STARS_EMOJI_ID, GRAM_EMOJI_ID,
-                   display_amount, format_remaining, gift_title, make_expiry, parse_offer)
+                   display_amount, format_remaining, gift_title, make_expiry, parse_offer,
+                   normalize_nft, PRICE_RE)
 from payment import TonkeeperAPI
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -1637,24 +1638,52 @@ async def inline_offer(inline_query: InlineQuery):
         )
         return
     
-    # Парсим команду (добавляем фейковую команду чтобы parse_offer понял)
-    parsed = parse_offer(f"ху {query}", get_offer_command())
+    # Парсим inline запрос напрямую (без команды)
+    tokens = query.split()
+    nft = None
+    for token in tokens:
+        candidate = normalize_nft(token)
+        if candidate:
+            nft = candidate
+            break
     
-    if parsed.get("error"):
-        # Показываем ошибку
-        error_msg = {
-            "nft": "❌ Не найдена ссылка на NFT",
-            "price": "❌ Не найдена цена",
-            "test_format": "❌ Неверный формат"
-        }.get(parsed["error"], "❌ Неверный формат")
-        
+    if not nft:
         await inline_query.answer(
             results=[],
-            switch_pm_text=error_msg,
+            switch_pm_text="❌ Не найдена ссылка на NFT",
             switch_pm_parameter="inline_help",
             cache_time=1
         )
         return
+    
+    price = PRICE_RE.search(query)
+    if not price:
+        await inline_query.answer(
+            results=[],
+            switch_pm_text="❌ Не найдена цена",
+            switch_pm_parameter="inline_help",
+            cache_time=1
+        )
+        return
+    
+    amount = float(price.group("amount").replace(",", "."))
+    currency_raw = price.group("currency").lower()
+    if currency_raw.startswith(("грам", "gram")):
+        currency = "gram"
+    elif currency_raw.startswith(("р", "руб")):
+        currency = "rub"
+    else:
+        currency = "stars"
+    
+    parsed = {
+        **nft,
+        "amount": amount,
+        "currency": currency,
+        "locale": "ru",
+        "bypass_mode": 0,
+        "test_level": None,
+        "test_number": None
+    }
     
     # Получаем информацию о продавце
     bc = db.get_connection_for_user(user_id)
