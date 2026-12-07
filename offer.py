@@ -218,7 +218,7 @@ def display_amount(amount: float, currency: str, with_emoji: bool = False, bypas
     """
     Отображение суммы в офере.
     
-    with_emoji=True: показывает эмодзи ⭐💎
+    with_emoji=True: показывает обычные эмодзи ⭐ (для звёзд) и слово Gram (для грамов)
     with_emoji=False: показывает текст с обходом peer_flood (русская 'а' в Stars/Gram)
     
     bypass_mode (для тестовых команд):
@@ -233,10 +233,10 @@ def display_amount(amount: float, currency: str, with_emoji: bool = False, bypas
     # Эмодзи формат (with_emoji=True или bypass_mode=0 с эмодзи)
     if with_emoji:
         if currency == "gram":
-            return f'{value}<tg-emoji emoji-id="{GRAM_EMOJI_ID}">💎</tg-emoji>'
+            return f'{value} Gram'  # Простое слово вместо премиум эмодзи
         elif currency == "rub":
             return f"{value}₽"
-        return f'{value}<tg-emoji emoji-id="{STARS_EMOJI_ID}">⭐</tg-emoji>'
+        return f'{value}⭐'  # Обычный эмодзи вместо премиум
     
     # Текстовый формат - ВСЕГДА используем обход (русская 'а' по умолчанию)
     # Если bypass_mode не указан явно, используем режим 1 (русская 'а')
