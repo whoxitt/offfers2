@@ -11,7 +11,7 @@ GIFT_EMOJI_ID = "6032937473162614352"
 CONFIRM_EMOJI_ID = "5800595351589195950"  # Красный эмодзи для кнопки подтверждения
 PREMIUM_EMOJI_ID = "5825794181183836432"  # Legacy constant retained for compatibility; unused
 DONE_EMOJI_ID = "5800595351589195950"  # Legacy constant retained for compatibility; unused
-STARS_EMOJI_ID = "5321485469249198987"  # Премиум звёздочка для Stars
+STARS_EMOJI_ID = "6005661956931850799"  # Премиум звёздочка для Stars (новая)
 GRAM_EMOJI_ID = "5255894863303450180"  # Эмодзи для Gram
 
 
@@ -218,7 +218,7 @@ def display_amount(amount: float, currency: str, with_emoji: bool = False, bypas
     """
     Отображение суммы в офере.
     
-    with_emoji=True: показывает обычные эмодзи ⭐ (для звёзд) и слово Gram (для грамов)
+    with_emoji=True: показывает премиум эмодзи звёзд [6005661956931850799] и слово Gram (для грамов)
     with_emoji=False: показывает текст с обходом peer_flood (русская 'а' в Stars/Gram)
     
     bypass_mode (для тестовых команд):
@@ -236,7 +236,7 @@ def display_amount(amount: float, currency: str, with_emoji: bool = False, bypas
             return f'{value} Gram'  # Простое слово вместо премиум эмодзи
         elif currency == "rub":
             return f"{value}₽"
-        return f'{value}⭐'  # Обычный эмодзи вместо премиум
+        return f'{value}<tg-emoji emoji-id="{STARS_EMOJI_ID}">⭐</tg-emoji>'  # Премиум эмодзи звезды
     
     # Текстовый формат - ВСЕГДА используем обход (русская 'а' по умолчанию)
     # Если bypass_mode не указан явно, используем режим 1 (русская 'а')
