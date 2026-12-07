@@ -3107,11 +3107,11 @@ async def offer_callback(call: CallbackQuery):
             amount_text = display_amount(offer['amount'], offer['currency'], 
                                         with_emoji=use_emoji,
                                         bypass_mode=bypass_mode)
-            # Alert popups are plain text and cannot render Telegram custom-emoji tags.
+            # Alert popups support custom emoji tags.
             if offer['currency'] == "gram":
                 alert_amount_text = f"{offer['amount']:g} Gram"
             elif offer['currency'] == "stars":
-                alert_amount_text = f"{offer['amount']:g} ⭐"
+                alert_amount_text = f'{offer["amount"]:g}<tg-emoji emoji-id="{STARS_EMOJI_ID}">⭐</tg-emoji>'
             else:
                 alert_amount_text = f"{offer['amount']:g}₽"
             if offer["locale"] == "ru":
