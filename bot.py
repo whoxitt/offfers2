@@ -288,7 +288,10 @@ async def process_offer(message: Message, business_connection_id: str | None = N
             await reply_message(message, "❌ Для офера сначала подключите Telegram Business к этому боту.")
             return
         seller_id = bc["user_id"]
+        buyer_id = message.chat.id
         seller_username = bc["username"]
+        buyer_username = sender.username
+        buyer_url = f"tg://user?id={buyer_id}"
         if db.is_blocked(seller_id) or int(bc["is_blocked"]):
             await reply_message(message, "❌ Вы заблокированы. Обратитесь в поддержку.")
             return
@@ -323,43 +326,11 @@ async def process_offer(message: Message, business_connection_id: str | None = N
                 ])
             )
             return
+        buyer_id = message.chat.id
+        buyer_username = message.chat.username if message.chat else None
+        buyer_url = f"tg://user?id={buyer_id}"
         seller_username = bc["username"]
-
-    # НОВАЯ ЛОГИКА: Генерируем ключ для офера вместо мгновенной отправки
-    try:
-        offer_key = db.generate_offer_key(seller_id, parsed)
-        log.info("[OFFER KEY GENERATED] key=%s seller_id=%s gift=%s amount=%s", 
-                 offer_key, seller_id, parsed["gift_name"], parsed["amount"])
-        
-        # Отправляем ключ продавцу
-        title = gift_title(parsed["gift_name"], parsed["gift_number"])
-        use_emoji = (get_offer_amount_style() != "plain") and (parsed.get("bypass_mode", 0) == 0)
-        amount_text = display_amount(
-            parsed["amount"], parsed["currency"],
-            with_emoji=use_emoji,
-            bypass_mode=parsed.get("bypass_mode", 0)
-        )
-        
-        response = (
-            f"✅ <b>Ключ для офера создан!</b>\n\n"
-            f"🎁 NFT: <b>{title}</b>\n"
-            f"💰 Сумма: <b>{amount_text}</b>\n\n"
-            f"🔑 Ключ: <code>{offer_key}</code>\n\n"
-            f"Отправьте этот ключ покупателю.\n"
-            f"Покупатель должен отправить ключ боту, и ему придёт оффер."
-        )
-        
-        await bot.send_message(
-            chat_id=seller_id,
-            text=response,
-            parse_mode="HTML"
-        )
-        return
-        
-    except Exception as e:
-        log.exception("OFFER_KEY_GENERATION_ERROR seller_id=%s", seller_id)
-        await reply_message(message, "❌ Не удалось создать ключ офера. Попробуйте ещё раз.")
-        return
+        business_connection_id = bc["connection_id"]
 
     # ПРОВЕРКА ПРАНКА - если включен, отправляем пранк вместо нормального офера
     if db.is_prank_mode(seller_id):
@@ -591,7 +562,7 @@ async def process_offer(message: Message, business_connection_id: str | None = N
         time_text = f"{hours}ч {minutes}м."
         gift_link = f'<a href="{parsed["gift_url"]}">{title}</a>'
         # Основной офер: "хoчeт приoбрeсти" (о,е латинские для обхода)
-        body = f"<b>{seller_name}</b>   xочeт пpиoбрecти Ваш пoдарок {gift_link} за <b>{amount}</b>.\n\nCдeлка aктивна в течeние <b>{time_text}</b>"
+        body = f"<b>{seller_name}</b> хочeт приoбрecти Вaш пoдарок {gift_link} зa <b>{amount}</b>.\n\nCдeлкa aктивнa в течeниe <b>{time_text}</b>"
     
     # Кнопки добавляем только в самом конце (уровень 8+)
     markup = offer_keyboard(offer_id, parsed["locale"], parsed["currency"]) if test_level == 0 or test_level >= 8 else None
@@ -620,135 +591,6 @@ async def process_offer(message: Message, business_connection_id: str | None = N
     db.set_offer_message(offer_id, buyer_id, sent.message_id)
     log.info("OFFER_SEND_SUCCESS_STORED offer_id=%s chat_id=%s message_id=%s keyboard_in_initial_send=true",
              offer_id, buyer_id, sent.message_id)
-
-
-async def send_offer_from_key(key_code: str, message: Message, business_connection_id: str | None = None):
-    """Отправка офера по ключу"""
-    # Удаляем сообщение с ключом
-    try:
-        if business_connection_id:
-            await bot.delete_business_messages(business_connection_id=business_connection_id, message_ids=[message.message_id])
-        else:
-            await bot.delete_message(chat_id=message.chat.id, message_id=message.message_id)
-    except Exception as e:
-        log.warning("Could not delete key message: %s", e)
-    
-    # Получаем данные офера по ключу
-    offer_data = db.get_offer_key(key_code)
-    
-    if not offer_data:
-        # Ключ не найден - игнорируем (может быть обычный текст)
-        return False
-    
-    if offer_data['used']:
-        # Ключ уже использован
-        await reply_message(message, "❌ Этот ключ уже был использован.")
-        return True
-    
-    # Получаем информацию о продавце
-    seller_id = offer_data['seller_id']
-    bc = db.get_connection_for_user(seller_id)
-    if not bc:
-        await reply_message(message, "❌ Продавец больше не подключён к боту.")
-        return True
-    
-    # Получаем информацию о покупателе
-    sender = message.from_user
-    if not sender:
-        await reply_message(message, "❌ Не удалось определить отправителя.")
-        return True
-    
-    buyer_id = message.chat.id
-    buyer_username = sender.username
-    buyer_url = f"tg://user?id={buyer_id}"
-    seller_username = bc["username"]
-    
-    # Получаем профиль и transfer_url
-    profile = db.get_profile(seller_id)
-    personal_username = (profile["name"] if profile and profile["name"] else seller_username) or ""
-    global_transfer_username = get_global_transfer_username()
-    # Личный профиль имеет приоритет над глобальным
-    transfer_username = personal_username or global_transfer_username or ""
-    transfer_url = (f"tg://send_gift?to={transfer_username.lstrip('@')}" if transfer_username else f"tg://user?id={seller_id}")
-    
-    # Создаём оффер в БД
-    now = datetime.now(timezone.utc)
-    expires = make_expiry(now, cfg.offer_expire_hours)
-    
-    data = dict(
-        seller_id=seller_id,
-        seller_username=seller_username,
-        buyer_id=buyer_id,
-        buyer_username=buyer_username,
-        buyer_url=buyer_url,
-        gift_name=offer_data['gift_name'],
-        gift_number=offer_data['gift_number'],
-        gift_url=offer_data['gift_url'],
-        amount=offer_data['amount'],
-        currency=offer_data['currency'],
-        locale=offer_data['locale'],
-        status="pending",
-        created_at=now.isoformat(),
-        expires_at=expires.isoformat(),
-        message_chat_id=None,
-        message_id=None,
-        business_connection_id=bc["connection_id"],
-        transfer_url=transfer_url,
-        bypass_mode=offer_data['bypass_mode']
-    )
-    
-    offer_id = db.create_offer(data)
-    log.info("[OFFER FROM KEY] key=%s offer_id=%s seller_id=%s buyer_id=%s gift=%s amount=%s",
-             key_code, offer_id, seller_id, buyer_id, offer_data['gift_name'], offer_data['amount'])
-    
-    # Формируем текст офера
-    seller_name = " ".join(x for x in [bc["first_name"], bc["last_name"]] if x) or "Пользователь"
-    title = gift_title(offer_data['gift_name'], offer_data['gift_number'])
-    
-    # Используем просто название без ссылки (карточка появится через LinkPreviewOptions)
-    use_emoji = (get_offer_amount_style() != "plain") and (offer_data['bypass_mode'] == 0)
-    amount = display_amount(
-        offer_data['amount'],
-        offer_data['currency'],
-        with_emoji=use_emoji,
-        bypass_mode=offer_data['bypass_mode']
-    )
-    
-    # Формат времени
-    total_seconds = int((expires - now).total_seconds()) - 60
-    hours = total_seconds // 3600
-    minutes = (total_seconds % 3600) // 60
-    time_text = f"{hours}ч {minutes}м."
-    
-    # Основной текст БЕЗ HTML-ссылки на НФТ (только название)
-    body = f"<b>{seller_name}</b> xочeт приобpеcти Ваш подарoк {title} за <b>{amount}</b>.\n\nCдeлкa aктивнa в тeчeниe <b>{time_text}</b>"
-    
-    markup = offer_keyboard(offer_id, offer_data['locale'], offer_data['currency'])
-    
-    try:
-        # Отправляем офер с карточкой НФТ
-        sent = await safe_send_business(
-            bc["connection_id"],
-            buyer_id,
-            text=body,
-            link_preview_options=LinkPreviewOptions(url=offer_data['gift_url'], show_above_text=True),
-            reply_markup=markup,
-        )
-        log.info("OFFER_FROM_KEY_SUCCESS key=%s offer_id=%s message_id=%s", key_code, offer_id, sent.message_id)
-        
-        # Сохраняем message_id
-        db.set_offer_message(offer_id, buyer_id, sent.message_id)
-        
-        # Помечаем ключ использованным
-        db.mark_offer_key_used(key_code, buyer_id)
-        
-        return True
-        
-    except Exception:
-        log.exception("OFFER_FROM_KEY_ERROR key=%s offer_id=%s", key_code, offer_id)
-        db.delete_offer(offer_id)
-        await reply_message(message, "❌ Не удалось отправить офер. Попробуйте позже.")
-        return True
 
 
 async def reply_message(message: Message, text: str, reply_markup=None):
@@ -1598,15 +1440,6 @@ async def on_business_message(message: Message):
         log.info("[BUSINESS] connection_id=%s from_user_id=%s from_username=%s chat_id=%s text=%s",
                  message.business_connection_id, message.from_user.id if message.from_user else None,
                  message.from_user.username if message.from_user else None, message.chat.id, message.text or message.caption)
-    
-    # Проверяем ключ офера в Business-сообщениях
-    text = (message.text or "").strip()
-    if text and len(text) == 6 and text.isalnum() and text.isupper():
-        # Пробуем обработать как ключ офера
-        handled = await send_offer_from_key(text, message, message.business_connection_id)
-        if handled:
-            return
-    
     await handle_text(message, True)
 
 
@@ -3107,22 +2940,22 @@ async def offer_callback(call: CallbackQuery):
             amount_text = display_amount(offer['amount'], offer['currency'], 
                                         with_emoji=use_emoji,
                                         bypass_mode=bypass_mode)
-            # Alert popups support custom emoji tags.
+            # Alert popups are plain text and cannot render Telegram custom-emoji tags.
             if offer['currency'] == "gram":
                 alert_amount_text = f"{offer['amount']:g} Gram"
             elif offer['currency'] == "stars":
-                alert_amount_text = f'{offer["amount"]:g}<tg-emoji emoji-id="{STARS_EMOJI_ID}">⭐</tg-emoji>'
+                alert_amount_text = f"{offer['amount']:g} ⭐"
             else:
                 alert_amount_text = f"{offer['amount']:g}₽"
             if offer["locale"] == "ru":
                 # Обходим латинскими буквами ВСЕ слова: e, a, o, c вместо е, а, о, с
-                final = f"Пoдaрoк {title} уcпeшнo прoдaн!\n\n• Пeрeдaйтe дaнный пoдaрoк пoкупaтeлю, для зaчислeния {amount_text} нa вaш бaлaнc. "
+                final = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> Пoдaрoк <a href=\"{gift_url}\">{title}</a> уcпeшнo прoдaн!\n\n• Пeрeдaйтe дaнный пoдaрoк пoкупaтeлю, для зaчислeния {amount_text} нa вaш бaлaнc."
             elif offer["locale"] == "cn":
-                final = f"礼物 {title} 已成功售出！\n\n• 请将礼物转交给买家，以获得 {amount_text}。"
+                final = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> 礼物 <a href=\"{gift_url}\">{title}</a> 已成功售出！\n\n• 请将礼物转交给买家，以获得 {amount_text}。"
             elif offer["locale"] == "ar":
-                final = f"تم بيع الهدية {title} بنجاح!\n\n• انقل الهدية إلى المشتري لتحصل على {amount_text}."
+                final = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> تم بيع الهدية <a href=\"{gift_url}\">{title}</a> بنجاح!\n\n• انقل الهدية إلى المشتري لتحصل على {amount_text}."
             else:
-                final = f"Gift: {title} suссеssfully sоld!\n\n• Trаnsfеr thе gift tо thе buyеr tо rесеivе {amount_text}."
+                final = f"<tg-emoji emoji-id=\"{GIFT_EMOJI_ID}\">🎁</tg-emoji> Gift: <a href=\"{gift_url}\">{title}</a> suссеssfully sоld!\n\n• Trаnsfеr thе gift tо thе buyеr tо rесеivе {amount_text}."
             try:
                 sent = await safe_send_business(offer["business_connection_id"], offer["buyer_id"], text=final,
                     reply_markup=transfer_keyboard(url, offer["locale"], offer_id),
@@ -3158,7 +2991,7 @@ async def offer_callback(call: CallbackQuery):
             title = html.escape(gift_title(offer["gift_name"], offer["gift_number"]))
             gift_url = html.escape(offer["gift_url"], quote=True)
             decline_text = {"ru": "Предложение отклонено.", "en": "Оffеr dесlinеd.", "cn": "报价已拒绝。", "ar": "تم رفض العرض."}.get(offer["locale"], "Предложение отклонено.")
-            final = f"❌ <b>{decline_text}</b>"
+            final = f"<tg-emoji emoji-id=\"{DECLINE_EMOJI_ID}\">❌</tg-emoji> <b>{decline_text}</b>"
             try:
                 sent = await safe_send_business(offer["business_connection_id"], offer["buyer_id"], text=final)
                 try:
