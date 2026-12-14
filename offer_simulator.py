@@ -181,19 +181,18 @@ def accepted_alert_text(offer: dict, locale: str):
 def final_offer_text(offer: dict, locale: str):
     title = _linked_title(offer)
     amount = format_amount(offer['amount'], offer['currency'], locale)
-    gift_emoji = f'<tg-emoji emoji-id="{GIFT_EMOJI_ID}">🎁</tg-emoji>'
     if locale == LOCALE_EN:
         return (
-            f'{gift_emoji} Gift: {title} successfully sold!\n\n'
+            f'Gift: {title} successfully sold!\n\n'
             f'<b>• Transfer the gift to the buyer to receive {esc(amount)} on your balance.</b>'
         )
     return (
-        f'{gift_emoji} Gift: {title} успешно продан!\n\n'
+        f'Gift: {title} успешно продан!\n\n'
         f'<b>• Передайте подарок покупателю для зачисления {esc(amount)} на ваш баланс.</b>'
     )
 
 
 def declined_text(offer: dict, locale: str):
     if locale == LOCALE_EN:
-        return f'<tg-emoji emoji-id="{DECLINE_EMOJI_ID}">❌</tg-emoji> <b>Offer declined.</b>'
-    return f'<tg-emoji emoji-id="{DECLINE_EMOJI_ID}">❌</tg-emoji> <b>Предложение отклонено.</b>'
+        return f'❌ <b>Offer declined.</b>'
+    return f'❌ <b>Предложение отклонено.</b>'

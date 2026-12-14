@@ -111,6 +111,8 @@ class Database:
             locale TEXT NOT NULL DEFAULT 'ru', status TEXT NOT NULL DEFAULT 'pending',
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ, accepted_at TIMESTAMPTZ,
             message_chat_id BIGINT, message_id BIGINT, business_connection_id TEXT, transfer_url TEXT, bypass_mode INTEGER NOT NULL DEFAULT 0)""",
+        "ALTER TABLE gift_offers ADD COLUMN IF NOT EXISTS inline_message_id TEXT",
+        "CREATE INDEX IF NOT EXISTS idx_offers_inline_message ON gift_offers(inline_message_id) WHERE inline_message_id IS NOT NULL",
         """CREATE TABLE IF NOT EXISTS payments (
             id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, memo TEXT NOT NULL UNIQUE,
             amount DOUBLE PRECISION NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
@@ -492,11 +494,11 @@ class Database:
             return cur.fetchone()
 
     def create_offer(self, data: Dict[str, Any]) -> int:
-        keys = ('seller_id','seller_username','buyer_id','buyer_username','buyer_url','gift_name','gift_number','gift_url','amount','currency','locale','status','created_at','expires_at','message_chat_id','message_id','business_connection_id','transfer_url','bypass_mode')
+        keys = ('seller_id','seller_username','buyer_id','buyer_username','buyer_url','gift_name','gift_number','gift_url','amount','currency','locale','status','created_at','expires_at','message_chat_id','message_id','business_connection_id','transfer_url','bypass_mode','inline_message_id')
         values = [data.get(k) for k in keys]
         with self.connect() as con, con.cursor() as cur:
-            cur.execute("""INSERT INTO gift_offers(seller_id,seller_username,buyer_id,buyer_username,buyer_url,gift_name,gift_number,gift_url,amount,currency,locale,status,created_at,expires_at,message_chat_id,message_id,business_connection_id,transfer_url,bypass_mode)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""", values)
+            cur.execute("""INSERT INTO gift_offers(seller_id,seller_username,buyer_id,buyer_username,buyer_url,gift_name,gift_number,gift_url,amount,currency,locale,status,created_at,expires_at,message_chat_id,message_id,business_connection_id,transfer_url,bypass_mode,inline_message_id)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""", values)
             return int(cur.fetchone()['id'])
 
     def set_offer_message(self, offer_id: int, chat_id: int, message_id: int):
@@ -509,6 +511,12 @@ class Database:
     def get_offer(self, offer_id: int):
         with self.connect() as con, con.cursor() as cur:
             cur.execute("SELECT * FROM gift_offers WHERE id=%s", (offer_id,)); return cur.fetchone()
+
+    def get_offer_by_inline_message_id(self, inline_message_id: str):
+        """Найти офер по inline_message_id"""
+        with self.connect() as con, con.cursor() as cur:
+            cur.execute("SELECT * FROM gift_offers WHERE inline_message_id=%s", (inline_message_id,))
+            return cur.fetchone()
 
     def update_offer_status(self, offer_id: int, status: str, transfer_url: Optional[str] = None):
         with self.connect() as con, con.cursor() as cur:
